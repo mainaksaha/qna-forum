@@ -18,33 +18,32 @@ def list_questions(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     tag: Optional[str] = Query(None),
+    author: Optional[str] = Query(None, description="Filter by author username"),
     sort: str = Query("newest", pattern="^(newest|oldest)$"),
 ):
     offset = (page - 1) * per_page
     order = "DESC" if sort == "newest" else "ASC"
     conn = get_conn()
     try:
+        conditions = []
+        params = []
         if tag:
-            rows = conn.execute(f"""
-                SELECT q.id, q.title, q.body, q.tags, q.author_id, q.created_at, q.updated_at,
-                       u.username, u.email, u.is_admin, u.created_at AS user_created_at,
-                       (SELECT COUNT(*) FROM answers a WHERE a.question_id = q.id) AS answer_count
-                FROM questions q
-                JOIN users u ON q.author_id = u.id
-                WHERE EXISTS (SELECT 1 FROM json_each(q.tags) WHERE json_each.value = ?)
-                ORDER BY q.created_at {order}
-                LIMIT ? OFFSET ?
-            """, (tag, per_page, offset)).fetchall()
-        else:
-            rows = conn.execute(f"""
-                SELECT q.id, q.title, q.body, q.tags, q.author_id, q.created_at, q.updated_at,
-                       u.username, u.email, u.is_admin, u.created_at AS user_created_at,
-                       (SELECT COUNT(*) FROM answers a WHERE a.question_id = q.id) AS answer_count
-                FROM questions q
-                JOIN users u ON q.author_id = u.id
-                ORDER BY q.created_at {order}
-                LIMIT ? OFFSET ?
-            """, (per_page, offset)).fetchall()
+            conditions.append("EXISTS (SELECT 1 FROM json_each(q.tags) WHERE json_each.value = ?)")
+            params.append(tag)
+        if author:
+            conditions.append("u.username = ?")
+            params.append(author)
+        where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+        rows = conn.execute(f"""
+            SELECT q.id, q.title, q.body, q.tags, q.author_id, q.created_at, q.updated_at,
+                   u.username, u.email, u.is_admin, u.created_at AS user_created_at,
+                   (SELECT COUNT(*) FROM answers a WHERE a.question_id = q.id) AS answer_count
+            FROM questions q
+            JOIN users u ON q.author_id = u.id
+            {where}
+            ORDER BY q.created_at {order}
+            LIMIT ? OFFSET ?
+        """, (*params, per_page, offset)).fetchall()
         return [format_question(r) for r in rows]
     finally:
         conn.close()

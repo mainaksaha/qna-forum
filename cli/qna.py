@@ -68,18 +68,20 @@ def configure(
 def whoami(
     json_output: bool = typer.Option(False, "--json", help="Output JSON"),
 ):
-    """Show configured API endpoint and key status."""
+    """Show current user info from the API (requires API key)."""
     cfg = cli_config.load()
-    data = {
-        "base_url": cfg.get("base_url", cli_config.DEFAULT_BASE_URL),
-        "api_key_set": bool(cfg.get("api_key")),
-        "api_key_preview": ("*" * 8 + cfg["api_key"][-4:]) if cfg.get("api_key") else None,
-    }
+    try:
+        data = _client().me()
+    except APIError as e:
+        _handle_api_error(e, json_output)
+        return
+    data["base_url"] = cfg.get("base_url", cli_config.DEFAULT_BASE_URL)
     if json_output:
         _out(data, True)
         return
+    console.print(f"  username : {data['username']}")
+    console.print(f"  user_id  : {data['user_id']}")
     console.print(f"  base_url : {data['base_url']}")
-    console.print(f"  api_key  : {data['api_key_preview'] or '(not set)'}")
 
 
 # -- health -------------------------------------------------------------------
@@ -107,13 +109,22 @@ def health(
 @app.command("list")
 def list_questions(
     tag: Optional[str] = typer.Option(None, "--tag", help="Filter by tag"),
+    mine: bool = typer.Option(False, "--mine", help="Only show questions posted by me"),
     limit: int = typer.Option(20, "--limit", help="Max results"),
     sort: str = typer.Option("newest", "--sort", help="newest|oldest"),
     json_output: bool = typer.Option(False, "--json", help="Output JSON"),
 ):
     """List questions."""
+    author = None
+    if mine:
+        try:
+            me_data = _client().me()
+            author = me_data["username"]
+        except APIError as e:
+            _handle_api_error(e, json_output)
+            return
     try:
-        data = _client().list_questions(per_page=limit, tag=tag, sort=sort)
+        data = _client().list_questions(per_page=limit, tag=tag, author=author, sort=sort)
     except APIError as e:
         _handle_api_error(e, json_output)
         return

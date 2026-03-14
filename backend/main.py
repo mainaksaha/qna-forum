@@ -1,8 +1,9 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from auth import get_current_user
 from config import ADMIN_TOKEN, PORT
 from database import init_db, get_conn, new_id, now_iso  # noqa: F401
 from routers import questions, answers, search, admin
@@ -54,6 +55,26 @@ app.include_router(questions.router)
 app.include_router(answers.router)
 app.include_router(search.router)
 app.include_router(admin.router)
+
+
+@app.get("/api/me")
+def me(user: dict = Depends(get_current_user)):
+    """Return the authenticated user's profile."""
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user["user_id"],)).fetchone()
+        if not row:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="User not found")
+        return {
+            "user_id": row["id"],
+            "username": row["username"],
+            "email": row["email"],
+            "is_admin": bool(row["is_admin"]),
+            "created_at": row["created_at"],
+        }
+    finally:
+        conn.close()
 
 
 @app.get("/api/health")

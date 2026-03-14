@@ -38,24 +38,22 @@ class QnAClient:
         self._raise(r)
         return r.json()
 
-    def whoami(self) -> dict:
+    def me(self) -> dict:
         if not self.api_key:
             raise APIError(0, "No API key configured. Run: qna configure --api-key <key>")
-        r = requests.get(
-            f"{self.base_url}/api/questions",
-            headers=self._headers(),
-            params={"per_page": 1},
-            timeout=10,
-        )
+        r = requests.get(f"{self.base_url}/api/me", headers=self._headers(), timeout=10)
         self._raise(r)
-        # To get user info, we validate the key via health + the key itself
-        # A dedicated /me endpoint would be cleaner; for now return key info
-        return {"api_key_configured": True, "base_url": self.base_url}
+        return r.json()
 
-    def list_questions(self, page: int = 1, per_page: int = 20, tag: Optional[str] = None, sort: str = "newest") -> list:
+    def whoami(self) -> dict:
+        return self.me()
+
+    def list_questions(self, page: int = 1, per_page: int = 20, tag: Optional[str] = None, author: Optional[str] = None, sort: str = "newest") -> list:
         params = {"page": page, "per_page": per_page, "sort": sort}
         if tag:
             params["tag"] = tag
+        if author:
+            params["author"] = author
         r = requests.get(f"{self.base_url}/api/questions", headers=self._headers(auth=False), params=params, timeout=10)
         self._raise(r)
         return r.json()
