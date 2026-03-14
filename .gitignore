@@ -1,0 +1,30 @@
+# Backend data (SQLite + ChromaDB — generated at runtime)
+backend/data/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Environment files (copy .env.example / .env.local.example instead)
+backend/.env
+frontend/.env.local
+*.env.production
+
+# Test artifacts
+*.png
+test_ui.py
+
+# OS
+.DS_Store
+Thumbs.db

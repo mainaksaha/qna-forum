@@ -1,0 +1,82 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from config import ADMIN_TOKEN, PORT
+from database import init_db, get_conn, new_id, now_iso  # noqa: F401
+from routers import questions, answers, search, admin
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    init_db()
+    _ensure_demo_setup()
+    yield
+    # Shutdown (nothing to clean up)
+
+
+def _ensure_demo_setup():
+    """Create a default admin user on first run so there's something to work with."""
+    conn = get_conn()
+    try:
+        existing = conn.execute("SELECT id FROM users WHERE is_admin = 1").fetchone()
+        if not existing:
+            uid = new_id()
+            ts = now_iso()
+            conn.execute(
+                "INSERT INTO users (id, username, email, is_admin, created_at) VALUES (?, ?, ?, 1, ?)",
+                (uid, "admin", "admin@local", ts),
+            )
+            conn.commit()
+            print("[OK] Created default admin user: 'admin'")
+            print(f"     Admin token: {ADMIN_TOKEN}")
+    finally:
+        conn.close()
+
+
+app = FastAPI(
+    title="QnA Forum API",
+    version="1.0.0",
+    description="Lightweight Q&A forum with vector search. Interact via API key.",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(questions.router)
+app.include_router(answers.router)
+app.include_router(search.router)
+app.include_router(admin.router)
+
+
+@app.get("/api/health")
+def health():
+    conn = get_conn()
+    try:
+        q_count = conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
+        a_count = conn.execute("SELECT COUNT(*) FROM answers").fetchone()[0]
+        u_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    finally:
+        conn.close()
+
+    return {
+        "status": "ok",
+        "version": "1.0.0",
+        "storage": {
+            "questions": q_count,
+            "answers": a_count,
+            "users": u_count,
+        },
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="0.0.0.0", port=PORT, reload=True)
