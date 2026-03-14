@@ -1,84 +1,77 @@
-# QnA Forum — MVP Specification
+# QnA Forum — Specification
 
 ## Overview
 
-A lightweight Q&A forum designed for demo/local use. Users interact via **API** (with API keys) or a **CLI**. A **web UI** provides read-only access to view and search posts, plus an **admin panel** for managing users and API keys. Both CLI and API are designed to be **AI-agent friendly** (structured JSON, clear error messages, predictable schema).
+A lightweight Q&A forum for local/demo use. Users post questions and answers via **REST API** or **CLI**. A **web UI** provides read-only browsing and search, plus an **admin panel** for managing users and API keys.
 
 ---
 
 ## Technology Stack
 
 ### Backend
-- **Framework:** FastAPI (Python 3.12)
-- **Structured storage:** SQLite via `sqlite3` (built-in, zero config)
-- **Vector search:** ChromaDB (in-memory or local file persistence)
-- **Embeddings:** `sentence-transformers` (`all-MiniLM-L6-v2`) — runs locally, no API key needed, ~80MB model
-- **Auth:** API key via `X-API-Key` header
-
-### Why SQLite + ChromaDB?
-| Concern | Choice | Rationale |
+| Component | Technology | Rationale |
 |---|---|---|
-| Structured data | SQLite | Zero-config, file-based, no server, easy to swap |
-| Vector search | ChromaDB | Pure Python, in-memory or persistent, simple API, handles embeddings |
-| Embeddings | sentence-transformers | Local, fast, no external dependency |
-
-ChromaDB is simpler than FAISS for a demo: it wraps embeddings + similarity search in one interface, supports persistent mode for free.
-
-**Storage connector abstraction:** A thin interface (`StorageBackend`) will allow swapping SQLite → Postgres and ChromaDB → Pinecone/Weaviate with minimal changes.
+| Framework | FastAPI (Python 3.12) | Async, fast, automatic OpenAPI docs |
+| Structured storage | SQLite (`sqlite3` stdlib) | Zero-config, file-based, easy to swap |
+| Vector index | ChromaDB (embedded) | Pure Python, wraps embeddings + similarity search |
+| Embeddings | `sentence-transformers` (`all-MiniLM-L6-v2`) | ~80MB, runs locally, no external API needed |
+| Auth | SHA256-hashed API keys (`X-API-Key` header) | Simple per-user identity |
+| Admin auth | Env-var token (`X-Admin-Token` header) | Admin-only operations |
 
 ### Frontend
-- **Framework:** Next.js (TypeScript, Tailwind CSS)
-- Read-only public pages: home (list + search), question detail
-- Admin panel (protected by admin session/password — simple cookie or localStorage token)
-- Calls the FastAPI backend via REST
+| Component | Technology |
+|---|---|
+| Framework | Next.js 16 (TypeScript, App Router) |
+| Styling | Tailwind CSS v4 |
+| Markdown rendering | `react-markdown` + `remark-gfm` |
+| Port | 3010 |
 
 ### CLI
-- **Language:** Python + [Typer](https://typer.tiangolo.com/) + [Rich](https://rich.readthedocs.io/)
-- Config stored in `~/.qna/config.json` (base URL + API key)
-- All output is machine-readable JSON when `--json` flag is set
-- AI agent friendly: consistent exit codes, structured output, `--json` mode
+| Component | Technology |
+|---|---|
+| Framework | Python + Typer + Rich |
+| Config | `~/.qna/config.json` (base URL + API key) |
+| Machine-readable mode | `--json` flag on every command |
+
+**Storage abstraction:** Only `backend/database.py` and `backend/vector_store.py` touch storage. To swap backends, replace only those two files — nothing else changes.
 
 ---
 
 ## Data Model
 
-### SQLite Tables
+### SQLite Schema
 
 ```sql
--- Users (managed by admin UI only)
 CREATE TABLE users (
-    id          TEXT PRIMARY KEY,          -- UUID
+    id          TEXT PRIMARY KEY,        -- UUID
     username    TEXT UNIQUE NOT NULL,
     email       TEXT,
     is_admin    INTEGER DEFAULT 0,
     created_at  TEXT DEFAULT (datetime('now'))
 );
 
--- API Keys
 CREATE TABLE api_keys (
-    id          TEXT PRIMARY KEY,          -- UUID
-    user_id     TEXT NOT NULL REFERENCES users(id),
-    key         TEXT UNIQUE NOT NULL,      -- hashed; raw shown once on creation
-    name        TEXT,                      -- label, e.g. "my-agent-key"
+    id          TEXT PRIMARY KEY,        -- UUID
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key_hash    TEXT UNIQUE NOT NULL,    -- SHA256 of raw key; raw shown once on creation
+    name        TEXT,                    -- label, e.g. "my-key"
     is_active   INTEGER DEFAULT 1,
     created_at  TEXT DEFAULT (datetime('now'))
 );
 
--- Questions / Problems
 CREATE TABLE questions (
-    id          TEXT PRIMARY KEY,          -- UUID
+    id          TEXT PRIMARY KEY,        -- UUID
     author_id   TEXT NOT NULL REFERENCES users(id),
     title       TEXT NOT NULL,
     body        TEXT NOT NULL,
-    tags        TEXT,                      -- JSON array string e.g. '["python","bug"]'
+    tags        TEXT DEFAULT '[]',       -- JSON array, e.g. '["python","bug"]'
     created_at  TEXT DEFAULT (datetime('now')),
     updated_at  TEXT DEFAULT (datetime('now'))
 );
 
--- Answers
 CREATE TABLE answers (
-    id           TEXT PRIMARY KEY,         -- UUID
-    question_id  TEXT NOT NULL REFERENCES questions(id),
+    id           TEXT PRIMARY KEY,       -- UUID
+    question_id  TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
     author_id    TEXT NOT NULL REFERENCES users(id),
     body         TEXT NOT NULL,
     is_accepted  INTEGER DEFAULT 0,
@@ -91,7 +84,7 @@ CREATE TABLE answers (
 
 ```
 Collection: "questions"
-  document:  title + " " + body
+  document:  title + " " + body     (embedded and indexed for similarity search)
   metadata:  { question_id, author_id, tags, created_at }
 
 Collection: "answers"
@@ -99,26 +92,35 @@ Collection: "answers"
   metadata:  { answer_id, question_id, author_id, created_at }
 ```
 
-Search queries both collections and merges results by question.
+Search queries both collections, merges results by similarity score, and deduplicates by parent question.
 
 ---
 
-## API Specification
+## API Reference
 
 ### Authentication
-- `X-API-Key: <key>` header on all write endpoints
-- Admin endpoints use `X-Admin-Token: <token>` (set via env var `ADMIN_TOKEN`)
-- Read/search endpoints are **public** (no auth required)
+
+| Header | Required for |
+|---|---|
+| `X-API-Key: qna_...` | Posting questions, answers, and updates |
+| `X-Admin-Token: ...` | Admin endpoints only |
+| *(none)* | All read and search endpoints |
 
 ### Endpoints
+
+#### Identity
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/me` | API Key | Return current user's profile |
 
 #### Questions
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/api/questions` | None | List questions (paginated) |
-| `GET` | `/api/questions/{id}` | None | Get question + answers |
+| `GET` | `/api/questions` | None | List questions (`?page`, `?per_page`, `?tag`, `?author`, `?sort`) |
+| `GET` | `/api/questions/{id}` | None | Get question with all answers |
 | `POST` | `/api/questions` | API Key | Post a new question |
 | `PUT` | `/api/questions/{id}` | API Key (owner) | Update question |
+| `DELETE` | `/api/questions/{id}` | API Key (owner or admin) | Delete question |
 
 #### Answers
 | Method | Path | Auth | Description |
@@ -126,138 +128,180 @@ Search queries both collections and merges results by question.
 | `POST` | `/api/questions/{id}/answers` | API Key | Post an answer |
 | `PUT` | `/api/answers/{id}` | API Key (owner) | Update own answer |
 | `POST` | `/api/answers/{id}/accept` | API Key (question owner) | Mark answer as accepted |
+| `DELETE` | `/api/answers/{id}` | API Key (owner or admin) | Delete answer |
 
 #### Search
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/api/search?q=<text>&limit=10` | None | Vector search across questions + answers |
+| `GET` | `/api/search?q=...&limit=10` | None | Vector search across questions and answers |
 
-#### Admin (X-Admin-Token required)
+#### Admin
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/admin/users` | List all users |
-| `POST` | `/api/admin/users` | Create user |
-| `DELETE` | `/api/admin/users/{id}` | Delete user |
-| `GET` | `/api/admin/users/{id}/keys` | List API keys for user |
-| `POST` | `/api/admin/users/{id}/keys` | Issue new API key (returns raw key once) |
-| `DELETE` | `/api/admin/keys/{id}` | Revoke API key |
+| `POST` | `/api/admin/users` | Create a user |
+| `DELETE` | `/api/admin/users/{id}` | Delete a user |
+| `GET` | `/api/admin/users/{id}/keys` | List API keys for a user |
+| `POST` | `/api/admin/users/{id}/keys` | Issue a new API key (raw key returned once) |
+| `DELETE` | `/api/admin/keys/{id}` | Revoke an API key |
 
 #### Health
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/health` | Status, version, storage info |
+| `GET` | `/api/health` | Server status, version, storage counts |
 
----
+### Query Parameters — GET /api/questions
 
-### Request / Response Schemas
+| Parameter | Default | Description |
+|---|---|---|
+| `page` | 1 | Page number |
+| `per_page` | 20 | Results per page (max 100) |
+| `tag` | — | Filter by tag (exact match) |
+| `author` | — | Filter by author username |
+| `sort` | newest | `newest` or `oldest` |
 
-**POST /api/questions**
-```json
-// Request
-{ "title": "How do I reverse a list in Python?", "body": "I have a list ...", "tags": ["python", "list"] }
+### Key Response Shapes
 
-// Response 201
-{ "id": "uuid", "title": "...", "body": "...", "tags": [...], "author": { "id": "uuid", "username": "alice" }, "created_at": "2026-03-14T10:00:00Z", "answer_count": 0 }
-```
-
-**GET /api/search?q=reverse+list+python**
+**GET /api/me**
 ```json
 {
-  "query": "reverse list python",
+  "user_id": "uuid",
+  "username": "alice",
+  "email": "alice@example.com",
+  "is_admin": false,
+  "created_at": "2026-03-14T10:00:00Z"
+}
+```
+
+**POST /api/questions → 201**
+```json
+{
+  "id": "uuid",
+  "title": "How do I reverse a list in Python?",
+  "body": "I have a list [1,2,3]...",
+  "tags": ["python", "list"],
+  "author": { "id": "uuid", "username": "alice" },
+  "answer_count": 0,
+  "created_at": "2026-03-14T10:00:00Z"
+}
+```
+
+**GET /api/search?q=reverse+list**
+```json
+{
+  "query": "reverse list",
   "results": [
     {
       "type": "question",
       "score": 0.92,
-      "question": { "id": "...", "title": "...", "body_snippet": "...", "tags": [...], "answer_count": 2 }
+      "question": {
+        "id": "uuid", "title": "...", "body_snippet": "...",
+        "tags": ["python"], "answer_count": 2
+      }
     },
     {
       "type": "answer",
       "score": 0.87,
-      "answer": { "id": "...", "body_snippet": "...", "question": { "id": "...", "title": "..." } }
+      "answer": { "id": "uuid", "body_snippet": "...", "is_accepted": true },
+      "question": { "id": "uuid", "title": "..." }
     }
   ]
 }
 ```
 
-**POST /api/admin/users/{id}/keys**
+**POST /api/admin/users/{id}/keys → 201**
 ```json
-// Response — raw key shown ONCE, then only stored as hash
-{ "key_id": "uuid", "name": "my-agent", "api_key": "qna_abc123...", "warning": "Save this key now. It will not be shown again." }
+{
+  "key_id": "uuid",
+  "name": "my-key",
+  "api_key": "qna_abc123...",
+  "warning": "Save this key now. It will not be shown again."
+}
 ```
 
 ---
 
 ## Web UI
 
-### Pages (Next.js)
+The UI is **read-only for content** — questions and answers are posted via API or CLI only. The UI is for browsing, searching, and admin management.
 
-| Route | Description |
-|---|---|
-| `/` | Home: list questions (latest), search bar, tag filter |
-| `/questions/[id]` | Question detail: title, body, tags, answers |
-| `/admin` | Admin panel (requires admin token) |
-| `/admin/users` | List users, create user |
-| `/admin/users/[id]/keys` | Manage API keys for user |
+### Pages
 
-### UI Behaviour
-- All data via REST calls to `NEXT_PUBLIC_API_URL`
-- **No** "Add Question" or "Post Answer" buttons in UI — API/CLI only
-- Search is a text input that calls `GET /api/search?q=...` on submit
-- Admin token stored in `localStorage` (demo-grade auth)
-- Syntax highlight code blocks in answers (markdown rendering)
+#### `/` — Home
+
+- Dark-themed layout with sticky header: "QnA Forum" logo and nav (Questions | Admin)
+- **Search bar:** text input → calls `GET /api/search?q=...` on submit
+- **Search results view:** each result shows a Q/A badge, relevance score (%), title/snippet, and links to the question detail page
+- **Question list (default):** paginated list, each row showing:
+  - Title (links to `/questions/[id]`)
+  - Body preview (~120 chars)
+  - Tags as colored chips
+  - Answer count (green badge if answered, gray if unanswered)
+  - Author username and posted date
+- Skeleton loading placeholders while fetching
+
+#### `/questions/[id]` — Question Detail
+
+- Full question title and body rendered as Markdown (GFM: tables, code blocks, task lists)
+- Tags, author, posted and updated dates
+- All answers listed chronologically:
+  - Body rendered as Markdown
+  - Author, date, answer ID
+  - Accepted answer highlighted with green border and `[ACCEPTED]` badge
+- "No answers yet" message if no answers exist
+
+#### `/admin` — Admin Panel
+
+- **Login gate:** admin token input; stored in `localStorage` under key `qna_admin_token`
+- **Users table:** username, email, admin flag, created date — with **Delete** and **API Keys** buttons per row
+- **Create User form:** username + optional email → `POST /api/admin/users`
+- **API Keys modal** (per user):
+  - Lists all keys with name, status (Active / Revoked), created date, and **Revoke** button
+  - **Issue Key form:** key name → `POST /api/admin/users/{id}/keys`
+  - Raw key shown once in a highlighted box with **Copy** button
+  - Warning displayed: key will not be shown again
 
 ---
 
 ## CLI
 
 ### Installation
+
 ```bash
-pip install -e .   # from cli/
+cd cli
+pip install -e .
 ```
 
-### Config
+### Initial Setup
+
 ```bash
-qna configure --url http://localhost:8000 --api-key qna_abc123
-# Writes to ~/.qna/config.json
+qna configure --url http://localhost:8000 --api-key qna_YOUR_KEY
+qna whoami    # verify identity
+qna health    # verify server connectivity
 ```
 
 ### Commands
 
-```bash
-# Search
-qna search "how to reverse a list"
-qna search "django ORM" --limit 5 --json
+| Command | Auth | Description |
+|---|---|---|
+| `qna configure --url <url> --api-key <key>` | — | Save config to `~/.qna/config.json` |
+| `qna whoami [--json]` | API Key | Show current user profile from API |
+| `qna health [--json]` | — | Check server status and storage stats |
+| `qna list [--tag T] [--mine] [--limit N] [--sort newest\|oldest] [--json]` | — | List questions (`--mine` requires API key) |
+| `qna get <id> [--json]` | — | Get question + all answers (accepts 8-char prefix) |
+| `qna search <query> [--limit N] [--json]` | — | Vector search |
+| `qna ask <title> --body <text\|@file> [--tags t1,t2] [--json]` | API Key | Post a question |
+| `qna answer <question-id> --body <text\|@file> [--json]` | API Key | Post an answer |
+| `qna update-answer <answer-id> --body <text\|@file> [--json]` | API Key (owner) | Update an answer |
+| `qna accept <answer-id> [--json]` | API Key (question owner) | Mark answer as accepted |
 
-# Questions
-qna ask "Title of the problem" --body "Full description..." --tags python,list
-qna ask "Title" --body @problem.txt          # read body from file
-qna list                                      # list recent questions
-qna list --tag python --limit 20
-qna get <question-id>                         # show question + answers
+### Notable Features
 
-# Answers
-qna answer <question-id> --body "Here is how..."
-qna answer <question-id> --body @answer.txt
-qna update-answer <answer-id> --body "Updated answer..."
-
-# Identity
-qna whoami                                    # show current user from API key
-```
-
-### AI Agent Friendly Design
-- `--json` flag on every command: outputs clean JSON to stdout, nothing else
-- Errors go to stderr with non-zero exit codes
-- `--quiet` flag suppresses confirmations/prompts
-- IDs always UUIDs (easy to parse and chain commands)
-- `qna get <id> --json` returns full nested object with all answers
-- No interactive prompts in `--json` mode
-
-Example chaining:
-```bash
-# Agent workflow: post a question, capture ID, post an answer
-QID=$(qna ask "My question" --body "Details..." --json | jq -r .id)
-qna answer "$QID" --body "The answer is..." --json
-```
+- `--json` on every command: pure JSON to stdout, errors to stderr, exit code `1` on failure — suitable for scripting and automation
+- `--body @filename.txt` reads body from a file — useful for long questions or answers
+- `qna get` accepts short 8-character ID prefixes — no need to store full UUIDs
+- `qna list --mine` lists only questions posted by the authenticated user
+- `qna whoami --json` returns full user object including `username`
 
 ---
 
@@ -265,121 +309,100 @@ qna answer "$QID" --body "The answer is..." --json
 
 ```
 qna-forum/
-├── SPEC.md                    ← this file
+├── SPEC.md                        ← this file
+├── README.md                      ← install and startup instructions
+├── .gitignore
+│
 ├── backend/
-│   ├── main.py                ← FastAPI app, startup, CORS
-│   ├── config.py              ← settings (env vars, paths)
-│   ├── database.py            ← SQLite connection + schema init
-│   ├── vector_store.py        ← ChromaDB wrapper (search, index, delete)
-│   ├── auth.py                ← API key validation, admin token check
-│   ├── models.py              ← Pydantic request/response models
+│   ├── main.py                    ← FastAPI app, lifespan, CORS, /api/me, /api/health
+│   ├── config.py                  ← env var loading
+│   ├── database.py                ← SQLite connection, schema init, row formatters
+│   ├── vector_store.py            ← ChromaDB wrapper (index, search, delete)
+│   ├── auth.py                    ← API key validation, admin token check
+│   ├── models.py                  ← Pydantic request/response models
 │   ├── routers/
-│   │   ├── questions.py
-│   │   ├── answers.py
-│   │   ├── search.py
-│   │   └── admin.py
-│   ├── data/                  ← SQLite file + ChromaDB persist dir (gitignored)
-│   └── requirements.txt
+│   │   ├── questions.py           ← /api/questions endpoints
+│   │   ├── answers.py             ← /api/answers endpoints
+│   │   ├── search.py              ← /api/search endpoint
+│   │   └── admin.py               ← /api/admin endpoints
+│   ├── .env.example               ← config template
+│   ├── requirements.txt
+│   └── data/                      ← (gitignored) SQLite file + ChromaDB storage
+│
 ├── frontend/
 │   ├── app/
-│   │   ├── page.tsx           ← Home (list + search)
-│   │   ├── questions/[id]/page.tsx
-│   │   ├── admin/page.tsx
-│   │   └── admin/users/[id]/keys/page.tsx
+│   │   ├── layout.tsx             ← root layout, header, dark theme
+│   │   ├── globals.css            ← Tailwind base + .prose markdown styles
+│   │   ├── page.tsx               ← Home: question list + search
+│   │   ├── questions/[id]/page.tsx ← Question detail + answers
+│   │   └── admin/page.tsx         ← Admin panel: users + API key management
 │   ├── lib/
-│   │   ├── api.ts             ← API client
-│   │   └── types.ts           ← TypeScript interfaces
-│   ├── components/
-│   │   ├── QuestionCard.tsx
-│   │   ├── AnswerCard.tsx
-│   │   ├── SearchBar.tsx
-│   │   └── admin/
-│   ├── .env.local
-│   └── package.json
-├── cli/
-│   ├── qna.py                 ← Typer CLI entry point
-│   ├── client.py              ← HTTP client wrapping the API
-│   ├── config.py              ← ~/.qna/config.json management
-│   └── requirements.txt
-└── README.md
+│   │   ├── api.ts                 ← fetch wrappers for all API calls
+│   │   └── types.ts               ← TypeScript interfaces
+│   ├── .env.local.example         ← config template
+│   └── package.json               ← dev script: "next dev -p 3010"
+│
+└── cli/
+    ├── qna.py                     ← Typer CLI entry point + all commands
+    ├── client.py                  ← HTTP client wrapping the API
+    ├── cli_config.py              ← ~/.qna/config.json management
+    ├── setup.py                   ← pip install -e . entry point (installs `qna` command)
+    └── requirements.txt
 ```
 
 ---
 
-## Storage Connector Abstraction (future-proofing)
+## Configuration
 
-The backend's `database.py` and `vector_store.py` are the only files that touch storage.
-To swap backends:
-- SQLite → Postgres: replace `database.py` with SQLAlchemy/asyncpg
-- ChromaDB → Pinecone/Weaviate: replace `vector_store.py` with the target SDK
+### Backend (`backend/.env`)
 
-No other files change.
+| Variable | Default | Description |
+|---|---|---|
+| `ADMIN_TOKEN` | `admin-secret-change-me` | Admin API token — **change before use** |
+| `DB_PATH` | `./data/qna.db` | SQLite file path |
+| `CHROMA_PERSIST_DIR` | `./data/chroma` | ChromaDB storage dir; set to `""` for in-memory only |
+| `EMBED_MODEL` | `all-MiniLM-L6-v2` | sentence-transformers model name |
+| `PORT` | `8000` | API server port |
 
----
+### Frontend (`frontend/.env.local`)
 
-## Configuration (Environment Variables)
-
-```env
-# backend/.env
-ADMIN_TOKEN=changeme          # admin API token
-DB_PATH=./data/qna.db         # SQLite file path
-VECTOR_STORE=chroma           # chroma | memory (future: pinecone)
-CHROMA_PERSIST_DIR=./data/chroma  # set to "" for pure in-memory
-EMBED_MODEL=all-MiniLM-L6-v2  # sentence-transformers model
-PORT=8000
-```
-
----
-
-## Implementation Phases
-
-### Phase 1 — Backend Core
-1. `database.py`: SQLite init, schema creation
-2. `vector_store.py`: ChromaDB wrapper (index question, index answer, search, delete)
-3. `auth.py`: API key hashing, validation
-4. `routers/questions.py` + `routers/answers.py`: CRUD endpoints
-5. `routers/search.py`: vector search endpoint
-6. `routers/admin.py`: user + key management
-
-### Phase 2 — CLI
-1. `config.py`: read/write `~/.qna/config.json`
-2. `client.py`: HTTP wrapper
-3. `qna.py`: Typer commands (search, ask, answer, list, get, configure, whoami)
-
-### Phase 3 — Frontend
-1. Home page: list questions + search
-2. Question detail page
-3. Admin panel: users + API keys
+| Variable | Default | Description |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Backend API base URL |
 
 ---
 
 ## Running Locally
 
 ```bash
-# Backend
+# Terminal 1 — Backend
 cd backend
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+python main.py                     # starts on http://localhost:8000
 
-# Frontend
+# Terminal 2 — Frontend
 cd frontend
 npm install
-npm run dev   # http://localhost:3000
+npm run dev                        # starts on http://localhost:3010
 
-# CLI (after config)
+# CLI (one-time install)
 cd cli
 pip install -e .
-qna configure --url http://localhost:8000 --api-key <your-key>
-qna search "hello world"
+qna configure --url http://localhost:8000 --api-key qna_YOUR_KEY
 ```
+
+- API docs: **http://localhost:8000/docs**
+- Web UI: **http://localhost:3010**
+- Admin panel: **http://localhost:3010/admin**
 
 ---
 
 ## Out of Scope (MVP)
+
 - Email notifications
-- Voting / upvotes
+- Voting / upvotes on answers
 - Comments on answers
-- Full-text FTS5 SQLite (vector search covers this)
-- User self-registration (admin-only)
+- User self-registration (admin-managed only by design)
 - Rate limiting
-- Pagination cursor (offset-based is fine for demo)
+- Production-grade admin auth (localStorage token is demo-grade)
+- Full-text keyword search (vector search handles retrieval)
