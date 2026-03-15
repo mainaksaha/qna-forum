@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Question — QnA Forum</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
+  <style>
+    body { background: #030712; }
+    .prose { color: #d1d5db; line-height: 1.75; font-size: 0.95rem; }
+    .prose h1, .prose h2, .prose h3, .prose h4 { color: #f3f4f6; font-weight: 600; margin-top: 1.4em; margin-bottom: 0.5em; }
+    .prose p { margin-bottom: 1em; }
+    .prose a { color: #818cf8; text-decoration: underline; }
+    .prose strong { color: #f3f4f6; }
+    .prose em { color: #d1d5db; }
+    .prose code { background: #1f2937; border-radius: 4px; padding: 0.15em 0.4em; font-size: 0.85em; color: #93c5fd; font-family: ui-monospace, monospace; }
+    .prose pre { background: #111827; border-radius: 8px; padding: 1em 1.25em; overflow-x: auto; margin-bottom: 1.2em; border: 1px solid #1f2937; }
+    .prose pre code { background: none; padding: 0; color: #e2e8f0; font-size: 0.85em; }
+    .prose ul, .prose ol { padding-left: 1.5em; margin-bottom: 1em; }
+    .prose li { margin-bottom: 0.3em; }
+    .prose blockquote { border-left: 3px solid #4b5563; padding-left: 1em; color: #9ca3af; margin-left: 0; margin-bottom: 1em; }
+    .prose table { width: 100%; border-collapse: collapse; margin-bottom: 1em; font-size: 0.875em; }
+    .prose th, .prose td { border: 1px solid #374151; padding: 0.5em 0.75em; text-align: left; }
+    .prose th { background: #1f2937; color: #f3f4f6; }
+    .skeleton { background: linear-gradient(90deg, #1f2937 25%, #374151 50%, #1f2937 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; border-radius: 4px; }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+  </style>
+</head>
+<body class="text-gray-100 min-h-screen">
+
+  <!-- Header -->
+  <header class="border-b border-gray-800 bg-gray-900 sticky top-0 z-10">
+    <div class="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
+      <a href="/index.html" class="text-xl font-bold text-indigo-400 hover:text-indigo-300">QnA Forum</a>
+      <nav class="flex items-center gap-5 text-sm">
+        <a href="/index.html" class="text-gray-400 hover:text-white transition-colors">Questions</a>
+        <a href="/admin.html" class="text-gray-400 hover:text-white transition-colors">Admin</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 py-8">
+    <a href="/index.html" class="inline-flex items-center gap-1 text-gray-500 hover:text-gray-300 text-sm mb-6 transition-colors">
+      ← Back to questions
+    </a>
+    <div id="content"></div>
+  </main>
+
+  <script>
+    const id = new URLSearchParams(window.location.search).get('id');
+
+    function timeAgo(iso) {
+      const s = Math.floor((Date.now() - new Date(iso)) / 1000);
+      if (s < 60) return 'just now';
+      if (s < 3600) return Math.floor(s/60) + 'm ago';
+      if (s < 86400) return Math.floor(s/3600) + 'h ago';
+      return Math.floor(s/86400) + 'd ago';
+    }
+
+    function tagBadge(t) {
+      return `<span class="inline-block bg-gray-800 text-indigo-300 text-xs px-2 py-0.5 rounded">${escHtml(t)}</span>`;
+    }
+
+    function escHtml(s) {
+      return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function renderMd(text) {
+      return marked.parse(text || '', { breaks: true });
+    }
+
+    function renderQuestion(data) {
+      const tags = (data.tags || []).map(tagBadge).join(' ');
+      const answers = data.answers || [];
+
+      const answersHtml = answers.length === 0
+        ? `<p class="text-gray-500 text-sm py-6 text-center">No answers yet.</p>`
+        : answers.map(a => `
+          <div class="border rounded-xl p-6 mb-4 ${a.is_accepted ? 'border-green-700 bg-green-950/20' : 'border-gray-800 bg-gray-900'}">
+            <div class="flex items-center gap-2 mb-4">
+              ${a.is_accepted ? '<span class="text-xs bg-green-800 text-green-300 px-2 py-0.5 rounded font-medium">✓ Accepted</span>' : ''}
+              <span class="text-gray-500 text-xs ml-auto">${a.author?.username || ''} · ${timeAgo(a.created_at)}</span>
+            </div>
+            <div class="prose">${renderMd(a.body)}</div>
+          </div>`).join('');
+
+      document.getElementById('content').innerHTML = `
+        <!-- Question -->
+        <div class="bg-gray-900 border border-gray-800 rounded-xl p-6 mb-8">
+          <h1 class="text-2xl font-bold text-gray-50 leading-snug mb-4">${escHtml(data.title)}</h1>
+          <div class="prose mb-5">${renderMd(data.body)}</div>
+          <div class="flex items-center gap-3 flex-wrap pt-4 border-t border-gray-800">
+            <div class="flex gap-2 flex-wrap">${tags}</div>
+            <span class="text-gray-500 text-xs ml-auto">
+              ${data.author?.username || ''} · ${timeAgo(data.created_at)}
+              ${data.updated_at !== data.created_at ? ` · updated ${timeAgo(data.updated_at)}` : ''}
+            </span>
+          </div>
+        </div>
+
+        <!-- Answers -->
+        <div>
+          <h2 class="text-lg font-semibold text-gray-200 mb-4">
+            ${answers.length} ${answers.length === 1 ? 'Answer' : 'Answers'}
+          </h2>
+          ${answersHtml}
+        </div>`;
+
+      document.title = data.title + ' — QnA Forum';
+    }
+
+    async function load() {
+      if (!id) {
+        document.getElementById('content').innerHTML =
+          `<div class="text-red-400">No question ID provided.</div>`;
+        return;
+      }
+
+      document.getElementById('content').innerHTML = `
+        <div class="bg-gray-900 border border-gray-800 rounded-xl p-6 mb-8">
+          <div class="skeleton h-7 w-2/3 mb-4"></div>
+          <div class="skeleton h-4 w-full mb-2"></div>
+          <div class="skeleton h-4 w-full mb-2"></div>
+          <div class="skeleton h-4 w-3/4"></div>
+        </div>`;
+
+      try {
+        const res = await fetch(`/api/questions/${id}`);
+        if (!res.ok) throw new Error('Not found');
+        const data = await res.json();
+        renderQuestion(data);
+      } catch (e) {
+        document.getElementById('content').innerHTML =
+          `<div class="text-red-400 text-sm p-4 bg-red-950 rounded-lg">Failed to load question. It may have been deleted.</div>`;
+      }
+    }
+
+    load();
+  </script>
+</body>
+</html>

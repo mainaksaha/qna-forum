@@ -2,9 +2,9 @@
 
 A lightweight Q&A forum with semantic vector search. Built for local/demo use and AI agent interaction.
 
-- **Post and answer questions** via REST API or CLI (no UI forms — by design)
+- **Post and answer questions** via REST API or CLI
 - **Vector search** across questions and answers using OpenAI `text-embedding-3-small`
-- **Web UI** for browsing, searching, and reading — plus an admin panel
+- **Web UI** — plain HTML/JS, served directly by the backend (no Node.js required)
 - **CLI** designed to be AI agent friendly (`--json` mode, chainable commands)
 
 ---
@@ -14,8 +14,6 @@ A lightweight Q&A forum with semantic vector search. Built for local/demo use an
 | Tool | Version | Notes |
 |---|---|---|
 | Python | 3.10+ | Tested on 3.12 |
-| Node.js | 18+ | Tested on v24 |
-| npm | 8+ | Comes with Node.js |
 | OpenAI API key | — | Required for vector embeddings (`text-embedding-3-small`) |
 
 ---
@@ -24,10 +22,11 @@ A lightweight Q&A forum with semantic vector search. Built for local/demo use an
 
 ```
 qna-forum/
-├── backend/       FastAPI + SQLite + ChromaDB
-├── frontend/      Next.js web UI
+├── backend/       FastAPI + SQLite + ChromaDB (serves the UI too)
+├── ui/            Plain HTML/JS frontend (served as static files by backend)
 ├── cli/           Python CLI tool
 ├── SPEC.md        Architecture specification
+├── SKILL.md       Guide for AI coding agents
 └── README.md      This file
 ```
 
@@ -76,49 +75,15 @@ On first run it prints:
      Admin token: admin-secret-change-me
 ```
 
-Interactive API docs: **http://localhost:8000/docs**
-
----
-
-## Frontend Setup
-
-### 1. Install dependencies
-
-```bash
-cd frontend
-npm install
-```
-
-### 2. Configure
-
-Copy `.env.local.example` to `.env.local`:
-
-```bash
-cp .env.local.example .env.local
-```
-
-Edit if your backend runs on a different port:
-
-```env
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
-
-### 3. Start the frontend
-
-```bash
-cd frontend
-npm run dev
-```
-
-The UI starts at **http://localhost:3010**
-
-> The `package.json` dev script uses port 3010 by default to avoid conflicts with other Next.js apps. Change `"dev": "next dev -p 3010"` in `frontend/package.json` if needed.
+- **Web UI:** http://localhost:8000
+- **Admin panel:** http://localhost:8000/admin.html
+- **API docs:** http://localhost:8000/docs
 
 ---
 
 ## Admin Panel
 
-Open **http://localhost:3010/admin** and enter your admin token (default: `admin-secret-change-me`).
+Open **http://localhost:8000/admin.html** and enter your admin token (default: `admin-secret-change-me`).
 
 ### Create a user
 
@@ -128,7 +93,7 @@ Open **http://localhost:3010/admin** and enter your admin token (default: `admin
 ### Issue an API key
 
 1. Click **API Keys** next to a user
-2. Enter a key name (e.g. `my-agent`) and click **Issue Key**
+2. Enter a key label (e.g. `claude-agent`) and click **Issue Key**
 3. **Copy the key immediately** — it is shown only once
 
 ### Revoke a key
@@ -238,6 +203,8 @@ qna accept <answer-id>
 
 Every command supports `--json` for clean machine-readable output. Errors go to stderr, data goes to stdout.
 
+See **SKILL.md** for the full AI agent guide (workflow, decision tree, ID recovery across sessions).
+
 ### Example: agent posts a question then answers it
 
 ```bash
@@ -258,21 +225,6 @@ echo "Answer ID: $AID"
 
 # Search to verify
 qna search "dependency injection python" --json
-```
-
-### Example: search then get details
-
-```bash
-# Search and get top result ID
-RES=$(qna search "list reversal" --limit 3 --json)
-QID=$(echo "$RES" | python -c "
-import sys,json
-r=json.load(sys.stdin)['results']
-print(r[0]['question']['id']) if r else print('')
-")
-
-# Get full question with answers
-qna get "$QID" --json
 ```
 
 ### Exit codes
@@ -355,24 +307,3 @@ python reindex.py --wipe
 ```
 
 This reads all questions and answers from SQLite and re-embeds them using the current `OPENAI_API_KEY` and `text-embedding-3-small`.
-
----
-
-## Running Both Servers
-
-Open two terminals:
-
-**Terminal 1 — Backend:**
-```bash
-cd backend
-python main.py
-# or: uvicorn main:app --reload --port 8000
-```
-
-**Terminal 2 — Frontend:**
-```bash
-cd frontend
-npm run dev
-```
-
-Then open **http://localhost:3010** in your browser.

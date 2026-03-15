@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QnA Forum</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
+  <style>
+    body { background: #030712; }
+    .prose { color: #d1d5db; line-height: 1.7; }
+    .prose code { background: #1f2937; border-radius: 4px; padding: 0.1em 0.4em; font-size: 0.875em; color: #93c5fd; }
+    .skeleton { background: linear-gradient(90deg, #1f2937 25%, #374151 50%, #1f2937 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; border-radius: 4px; }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+  </style>
+</head>
+<body class="text-gray-100 min-h-screen">
+
+  <!-- Header -->
+  <header class="border-b border-gray-800 bg-gray-900 sticky top-0 z-10">
+    <div class="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
+      <a href="/index.html" class="text-xl font-bold text-indigo-400 hover:text-indigo-300">QnA Forum</a>
+      <nav class="flex items-center gap-5 text-sm">
+        <a href="/index.html" class="text-gray-400 hover:text-white transition-colors">Questions</a>
+        <a href="/admin.html" class="text-gray-400 hover:text-white transition-colors">Admin</a>
+        <span class="text-gray-600 text-xs border border-gray-800 rounded px-2 py-0.5">API-only posting</span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 py-8">
+
+    <!-- Search -->
+    <form id="search-form" class="mb-8" onsubmit="handleSearch(event)">
+      <div class="flex gap-2">
+        <input id="search-input" type="text" placeholder="Search questions and answers..."
+          class="flex-1 bg-gray-900 border border-gray-700 rounded-lg px-4 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500" />
+        <button type="submit"
+          class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition-colors">
+          Search
+        </button>
+        <button type="button" id="clear-btn" onclick="clearSearch()" style="display:none"
+          class="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 text-white text-sm font-medium rounded-lg transition-colors">
+          Clear
+        </button>
+      </div>
+    </form>
+
+    <!-- Content -->
+    <div id="content"></div>
+
+  </main>
+
+  <script>
+    const API = '';
+    let allQuestions = [];
+
+    // ── Render helpers ──────────────────────────────────────────────────────
+
+    function timeAgo(iso) {
+      const s = Math.floor((Date.now() - new Date(iso)) / 1000);
+      if (s < 60) return 'just now';
+      if (s < 3600) return Math.floor(s/60) + 'm ago';
+      if (s < 86400) return Math.floor(s/3600) + 'h ago';
+      return Math.floor(s/86400) + 'd ago';
+    }
+
+    function tagBadge(t) {
+      return `<span class="inline-block bg-gray-800 text-indigo-300 text-xs px-2 py-0.5 rounded">${t}</span>`;
+    }
+
+    function answerBadge(count) {
+      const cls = count > 0 ? 'bg-green-900 text-green-300' : 'bg-gray-800 text-gray-400';
+      const label = count === 1 ? '1 answer' : `${count} answers`;
+      return `<span class="text-xs px-2 py-0.5 rounded ${cls}">${label}</span>`;
+    }
+
+    function questionCard(q) {
+      const tags = (q.tags || []).map(tagBadge).join(' ');
+      const body = q.body_snippet || (q.body ? q.body.slice(0, 140) + (q.body.length > 140 ? '…' : '') : '');
+      return `
+        <a href="/question.html?id=${q.id}" class="block bg-gray-900 border border-gray-800 rounded-xl p-5 hover:border-indigo-700 transition-colors mb-3">
+          <div class="flex items-start justify-between gap-3">
+            <h3 class="text-gray-100 font-semibold text-base leading-snug">${escHtml(q.title)}</h3>
+            ${answerBadge(q.answer_count || 0)}
+          </div>
+          ${body ? `<p class="text-gray-400 text-sm mt-2 leading-relaxed">${escHtml(body)}</p>` : ''}
+          <div class="flex items-center gap-3 mt-3 flex-wrap">
+            ${tags}
+            <span class="text-gray-600 text-xs ml-auto">${q.author?.username || ''} · ${timeAgo(q.created_at)}</span>
+          </div>
+        </a>`;
+    }
+
+    function searchResultCard(r) {
+      if (r.type === 'question') {
+        const q = r.question;
+        return `
+          <a href="/question.html?id=${q.id}" class="block bg-gray-900 border border-gray-800 rounded-xl p-5 hover:border-indigo-700 transition-colors mb-3">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="text-xs bg-indigo-900 text-indigo-300 px-2 py-0.5 rounded font-medium">Q</span>
+              <span class="text-xs text-green-400 font-medium">${Math.round(r.score * 100)}% match</span>
+            </div>
+            <h3 class="text-gray-100 font-semibold">${escHtml(q.title)}</h3>
+            ${q.body_snippet ? `<p class="text-gray-400 text-sm mt-1">${escHtml(q.body_snippet.slice(0, 140))}…</p>` : ''}
+            <div class="flex gap-2 mt-2">${(q.tags||[]).map(tagBadge).join('')}</div>
+          </a>`;
+      } else {
+        const a = r.answer;
+        const q = r.question;
+        return `
+          <a href="/question.html?id=${q.id}" class="block bg-gray-900 border border-gray-800 rounded-xl p-5 hover:border-indigo-700 transition-colors mb-3">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="text-xs bg-green-900 text-green-300 px-2 py-0.5 rounded font-medium">A</span>
+              <span class="text-xs text-green-400 font-medium">${Math.round(r.score * 100)}% match</span>
+              ${a.is_accepted ? '<span class="text-xs bg-yellow-900 text-yellow-300 px-2 py-0.5 rounded">Accepted</span>' : ''}
+            </div>
+            <p class="text-gray-300 text-sm">${escHtml((a.body_snippet || '').slice(0, 140))}…</p>
+            <p class="text-gray-500 text-xs mt-2">in: <span class="text-gray-400">${escHtml(q.title || '')}</span></p>
+          </a>`;
+      }
+    }
+
+    function skeleton() {
+      return Array(5).fill('').map(() => `
+        <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 mb-3">
+          <div class="skeleton h-4 w-3/4 mb-3"></div>
+          <div class="skeleton h-3 w-full mb-2"></div>
+          <div class="skeleton h-3 w-2/3"></div>
+        </div>`).join('');
+    }
+
+    function escHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    // ── Data loading ────────────────────────────────────────────────────────
+
+    async function loadQuestions() {
+      document.getElementById('content').innerHTML = skeleton();
+      try {
+        const res = await fetch(`${API}/api/questions?per_page=50&sort=newest`);
+        allQuestions = await res.json();
+        renderList();
+      } catch (e) {
+        document.getElementById('content').innerHTML =
+          `<div class="text-red-400 text-sm p-4 bg-red-950 rounded-lg">Failed to load questions. Is the backend running?</div>`;
+      }
+    }
+
+    function renderList() {
+      const el = document.getElementById('content');
+      if (!allQuestions.length) {
+        el.innerHTML = `<p class="text-gray-500 text-sm text-center py-12">No questions yet. Use the CLI or API to post the first one.</p>`;
+        return;
+      }
+      el.innerHTML = `
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-gray-300 text-sm font-medium">${allQuestions.length} questions</h2>
+        </div>
+        ${allQuestions.map(questionCard).join('')}`;
+    }
+
+    async function handleSearch(e) {
+      e.preventDefault();
+      const q = document.getElementById('search-input').value.trim();
+      if (!q) return;
+      document.getElementById('clear-btn').style.display = '';
+      document.getElementById('content').innerHTML = skeleton();
+      try {
+        const res = await fetch(`${API}/api/search?q=${encodeURIComponent(q)}&limit=10`);
+        const data = await res.json();
+        const el = document.getElementById('content');
+        if (!data.results.length) {
+          el.innerHTML = `<p class="text-gray-500 text-sm text-center py-12">No results found for "<strong class="text-gray-300">${escHtml(q)}</strong>".</p>`;
+          return;
+        }
+        el.innerHTML = `
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-gray-300 text-sm font-medium">${data.results.length} results for "<span class="text-white">${escHtml(q)}</span>"</h2>
+          </div>
+          ${data.results.map(searchResultCard).join('')}`;
+      } catch(e) {
+        document.getElementById('content').innerHTML =
+          `<div class="text-red-400 text-sm p-4 bg-red-950 rounded-lg">Search failed. Is the backend running?</div>`;
+      }
+    }
+
+    function clearSearch() {
+      document.getElementById('search-input').value = '';
+      document.getElementById('clear-btn').style.display = 'none';
+      renderList();
+    }
+
+    // ── Init ────────────────────────────────────────────────────────────────
+    loadQuestions();
+  </script>
+</body>
+</html>

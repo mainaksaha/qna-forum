@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin — QnA Forum</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #030712; }
+    .skeleton { background: linear-gradient(90deg, #1f2937 25%, #374151 50%, #1f2937 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; border-radius: 4px; }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+    .modal-bg { background: rgba(0,0,0,0.6); backdrop-filter: blur(2px); }
+  </style>
+</head>
+<body class="text-gray-100 min-h-screen">
+
+  <!-- Header -->
+  <header class="border-b border-gray-800 bg-gray-900 sticky top-0 z-10">
+    <div class="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
+      <a href="/index.html" class="text-xl font-bold text-indigo-400 hover:text-indigo-300">QnA Forum</a>
+      <nav class="flex items-center gap-5 text-sm">
+        <a href="/index.html" class="text-gray-400 hover:text-white transition-colors">Questions</a>
+        <span class="text-indigo-300 font-medium">Admin</span>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Login Gate -->
+  <div id="loginSection" class="hidden max-w-md mx-auto px-4 py-16">
+    <div class="bg-gray-900 border border-gray-800 rounded-xl p-8">
+      <h1 class="text-xl font-bold text-gray-100 mb-2">Admin Login</h1>
+      <p class="text-gray-500 text-sm mb-6">Enter your admin token to manage users and API keys.</p>
+      <div id="loginError" class="hidden mb-4 text-red-400 text-sm bg-red-950 border border-red-900 rounded-lg px-3 py-2"></div>
+      <label class="block text-sm text-gray-400 mb-1">Admin Token</label>
+      <input id="tokenInput" type="password" placeholder="admin-secret-change-me"
+        class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-indigo-500 mb-4" />
+      <button onclick="login()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2 rounded-lg text-sm transition-colors">
+        Sign In
+      </button>
+    </div>
+  </div>
+
+  <!-- Admin Panel -->
+  <main id="adminPanel" class="hidden max-w-4xl mx-auto px-4 py-8">
+
+    <!-- Top bar -->
+    <div class="flex items-center justify-between mb-8">
+      <div>
+        <h1 class="text-2xl font-bold text-gray-100">Admin Panel</h1>
+        <p class="text-gray-500 text-sm mt-1">Manage users and API keys</p>
+      </div>
+      <button onclick="logout()" class="text-gray-500 hover:text-gray-300 text-sm transition-colors">
+        Sign out
+      </button>
+    </div>
+
+    <!-- Stats row -->
+    <div id="statsRow" class="grid grid-cols-3 gap-4 mb-8">
+      <div class="bg-gray-900 border border-gray-800 rounded-xl p-4">
+        <div class="text-2xl font-bold text-indigo-400" id="statUsers"><div class="skeleton h-7 w-12"></div></div>
+        <div class="text-gray-500 text-xs mt-1">Total Users</div>
+      </div>
+      <div class="bg-gray-900 border border-gray-800 rounded-xl p-4">
+        <div class="text-2xl font-bold text-indigo-400" id="statQuestions"><div class="skeleton h-7 w-12"></div></div>
+        <div class="text-gray-500 text-xs mt-1">Questions</div>
+      </div>
+      <div class="bg-gray-900 border border-gray-800 rounded-xl p-4">
+        <div class="text-2xl font-bold text-indigo-400" id="statAnswers"><div class="skeleton h-7 w-12"></div></div>
+        <div class="text-gray-500 text-xs mt-1">Answers</div>
+      </div>
+    </div>
+
+    <!-- Create User -->
+    <div class="bg-gray-900 border border-gray-800 rounded-xl p-6 mb-6">
+      <h2 class="text-base font-semibold text-gray-200 mb-4">Create New User</h2>
+      <div id="createUserError" class="hidden mb-3 text-red-400 text-sm bg-red-950 border border-red-900 rounded-lg px-3 py-2"></div>
+      <div id="createUserSuccess" class="hidden mb-3 text-green-400 text-sm bg-green-950 border border-green-900 rounded-lg px-3 py-2"></div>
+      <div class="flex gap-3 flex-wrap">
+        <input id="newUsername" type="text" placeholder="Username"
+          class="flex-1 min-w-[140px] bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-indigo-500" />
+        <input id="newEmail" type="email" placeholder="Email (optional)"
+          class="flex-1 min-w-[180px] bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-indigo-500" />
+        <label class="flex items-center gap-2 text-sm text-gray-400 cursor-pointer">
+          <input id="newIsAdmin" type="checkbox" class="accent-indigo-500" />
+          Admin
+        </label>
+        <button onclick="createUser()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors whitespace-nowrap">
+          Create User
+        </button>
+      </div>
+    </div>
+
+    <!-- Users Table -->
+    <div class="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-gray-800 flex items-center justify-between">
+        <h2 class="text-base font-semibold text-gray-200">Users</h2>
+        <button onclick="loadUsers()" class="text-gray-500 hover:text-gray-300 text-xs transition-colors">↻ Refresh</button>
+      </div>
+      <div id="usersTableBody">
+        <div class="px-6 py-8 text-center">
+          <div class="skeleton h-4 w-full mb-3"></div>
+          <div class="skeleton h-4 w-5/6 mb-3"></div>
+          <div class="skeleton h-4 w-4/6"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- API Keys Modal -->
+  <div id="apiKeysModal" class="hidden fixed inset-0 z-50 flex items-center justify-center modal-bg">
+    <div class="bg-gray-900 border border-gray-800 rounded-2xl p-6 w-full max-w-lg mx-4 shadow-2xl">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-semibold text-gray-100">API Keys — <span id="modalUsername" class="text-indigo-400"></span></h3>
+        <button onclick="closeModal()" class="text-gray-500 hover:text-gray-300 text-xl leading-none">×</button>
+      </div>
+
+      <!-- Issue new key -->
+      <div class="flex gap-2 mb-4">
+        <input id="newKeyLabel" type="text" placeholder="Label (optional, e.g. claude-agent)"
+          class="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-indigo-500" />
+        <button onclick="issueKey()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors whitespace-nowrap">
+          Issue Key
+        </button>
+      </div>
+
+      <!-- Newly issued key banner -->
+      <div id="newKeyBanner" class="hidden mb-4 bg-green-950 border border-green-800 rounded-lg p-3">
+        <div class="text-green-400 text-xs font-semibold mb-1">✓ New API key issued — copy it now, it won't be shown again</div>
+        <div class="flex items-center gap-2">
+          <code id="newKeyValue" class="flex-1 text-green-300 text-xs font-mono break-all bg-green-900/40 rounded px-2 py-1"></code>
+          <button onclick="copyKey()" class="text-green-400 hover:text-green-200 text-xs whitespace-nowrap">Copy</button>
+        </div>
+      </div>
+
+      <!-- Keys list -->
+      <div id="keysListBody" class="space-y-2 max-h-64 overflow-y-auto">
+        <div class="text-gray-500 text-sm text-center py-4">Loading...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Modal -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center modal-bg">
+    <div class="bg-gray-900 border border-gray-800 rounded-2xl p-6 w-full max-w-sm mx-4 shadow-2xl">
+      <h3 class="text-base font-semibold text-gray-100 mb-2" id="confirmTitle">Confirm Action</h3>
+      <p class="text-gray-400 text-sm mb-6" id="confirmMsg"></p>
+      <div class="flex gap-3 justify-end">
+        <button onclick="closeConfirm()" class="px-4 py-2 rounded-lg text-sm text-gray-400 hover:text-white transition-colors">Cancel</button>
+        <button id="confirmBtn" class="px-4 py-2 rounded-lg text-sm bg-red-700 hover:bg-red-600 text-white font-medium transition-colors">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API = '';
+    let adminToken = '';
+    let modalUserId = null;
+    let modalUsername_ = '';
+    let confirmCallback = null;
+
+    // ── Auth ────────────────────────────────────────────────────────────────────
+
+    function escHtml(s) {
+      return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function timeAgo(iso) {
+      const s = Math.floor((Date.now() - new Date(iso)) / 1000);
+      if (s < 60) return 'just now';
+      if (s < 3600) return Math.floor(s/60) + 'm ago';
+      if (s < 86400) return Math.floor(s/3600) + 'h ago';
+      return Math.floor(s/86400) + 'd ago';
+    }
+
+    function adminHeaders() {
+      return { 'Content-Type': 'application/json', 'X-Admin-Token': adminToken };
+    }
+
+    async function login() {
+      const token = document.getElementById('tokenInput').value.trim();
+      if (!token) return;
+      // Test token by fetching users
+      try {
+        const res = await fetch(`${API}/api/admin/users`, { headers: { 'X-Admin-Token': token } });
+        if (!res.ok) throw new Error('Invalid token');
+        adminToken = token;
+        localStorage.setItem('qna_admin_token', token);
+        showAdmin();
+      } catch (e) {
+        const el = document.getElementById('loginError');
+        el.textContent = 'Invalid admin token. Please try again.';
+        el.classList.remove('hidden');
+      }
+    }
+
+    function logout() {
+      adminToken = '';
+      localStorage.removeItem('qna_admin_token');
+      document.getElementById('adminPanel').classList.add('hidden');
+      document.getElementById('loginSection').classList.remove('hidden');
+      document.getElementById('tokenInput').value = '';
+      document.getElementById('loginError').classList.add('hidden');
+    }
+
+    function showAdmin() {
+      document.getElementById('loginSection').classList.add('hidden');
+      document.getElementById('adminPanel').classList.remove('hidden');
+      loadStats();
+      loadUsers();
+    }
+
+    // ── Init ────────────────────────────────────────────────────────────────────
+
+    (function init() {
+      const saved = localStorage.getItem('qna_admin_token');
+      if (saved) {
+        adminToken = saved;
+        // Verify saved token still works
+        fetch(`${API}/api/admin/users`, { headers: { 'X-Admin-Token': saved } })
+          .then(r => {
+            if (r.ok) { showAdmin(); }
+            else { adminToken = ''; localStorage.removeItem('qna_admin_token'); document.getElementById('loginSection').classList.remove('hidden'); }
+          })
+          .catch(() => { adminToken = ''; document.getElementById('loginSection').classList.remove('hidden'); });
+      } else {
+        document.getElementById('loginSection').classList.remove('hidden');
+      }
+      // Enter key on token input
+      document.getElementById('tokenInput').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+    })();
+
+    // ── Stats ───────────────────────────────────────────────────────────────────
+
+    async function loadStats() {
+      try {
+        const [usersRes, qRes] = await Promise.all([
+          fetch(`${API}/api/admin/users`, { headers: adminHeaders() }),
+          fetch(`${API}/api/questions?per_page=1`),
+        ]);
+        if (usersRes.ok) {
+          const users = await usersRes.json();
+          document.getElementById('statUsers').textContent = users.length;
+        }
+        if (qRes.ok) {
+          const qData = await qRes.json();
+          document.getElementById('statQuestions').textContent = qData.total || 0;
+        }
+        // Count answers across all questions (rough stat from questions total)
+        document.getElementById('statAnswers').textContent = '—';
+      } catch (e) {
+        console.error('Stats load failed', e);
+      }
+    }
+
+    // ── Users ───────────────────────────────────────────────────────────────────
+
+    async function loadUsers() {
+      const body = document.getElementById('usersTableBody');
+      body.innerHTML = `<div class="px-6 py-8 text-center text-gray-500 text-sm">Loading...</div>`;
+      try {
+        const res = await fetch(`${API}/api/admin/users`, { headers: adminHeaders() });
+        if (!res.ok) throw new Error('Failed');
+        const users = await res.json();
+        if (users.length === 0) {
+          body.innerHTML = `<div class="px-6 py-8 text-center text-gray-600 text-sm">No users found.</div>`;
+          return;
+        }
+        body.innerHTML = users.map(u => `
+          <div class="px-6 py-4 border-b border-gray-800 last:border-0 flex items-center gap-4">
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2 mb-0.5">
+                <span class="text-sm font-medium text-gray-200">${escHtml(u.username)}</span>
+                ${u.is_admin ? '<span class="text-xs bg-indigo-900 text-indigo-300 px-1.5 py-0.5 rounded">admin</span>' : ''}
+              </div>
+              <div class="text-xs text-gray-500">${escHtml(u.email || '—')} · joined ${timeAgo(u.created_at)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button onclick="openApiKeysModal(${u.id}, '${escHtml(u.username)}')"
+                class="text-xs text-indigo-400 hover:text-indigo-300 bg-indigo-950 hover:bg-indigo-900 px-3 py-1.5 rounded-lg transition-colors">
+                API Keys
+              </button>
+              <button onclick="confirmDeleteUser(${u.id}, '${escHtml(u.username)}')"
+                class="text-xs text-red-400 hover:text-red-300 bg-red-950 hover:bg-red-900 px-3 py-1.5 rounded-lg transition-colors">
+                Delete
+              </button>
+            </div>
+          </div>`).join('');
+        document.getElementById('statUsers').textContent = users.length;
+      } catch (e) {
+        body.innerHTML = `<div class="px-6 py-8 text-center text-red-400 text-sm">Failed to load users.</div>`;
+      }
+    }
+
+    async function createUser() {
+      const username = document.getElementById('newUsername').value.trim();
+      const email = document.getElementById('newEmail').value.trim();
+      const is_admin = document.getElementById('newIsAdmin').checked;
+      const errEl = document.getElementById('createUserError');
+      const okEl = document.getElementById('createUserSuccess');
+      errEl.classList.add('hidden');
+      okEl.classList.add('hidden');
+
+      if (!username) {
+        errEl.textContent = 'Username is required.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      try {
+        const res = await fetch(`${API}/api/admin/users`, {
+          method: 'POST',
+          headers: adminHeaders(),
+          body: JSON.stringify({ username, email: email || null, is_admin }),
+        });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.detail || 'Failed to create user');
+        }
+        const user = await res.json();
+        okEl.textContent = `User "${user.username}" created successfully (ID: ${user.id}).`;
+        okEl.classList.remove('hidden');
+        document.getElementById('newUsername').value = '';
+        document.getElementById('newEmail').value = '';
+        document.getElementById('newIsAdmin').checked = false;
+        loadUsers();
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    function confirmDeleteUser(userId, username) {
+      showConfirm(
+        'Delete User',
+        `Delete user "${username}"? This will also remove all their questions, answers, and API keys. This cannot be undone.`,
+        async () => {
+          const res = await fetch(`${API}/api/admin/users/${userId}`, { method: 'DELETE', headers: adminHeaders() });
+          if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.detail || 'Delete failed'); }
+          loadUsers();
+        }
+      );
+    }
+
+    // ── Confirm Modal ────────────────────────────────────────────────────────────
+
+    function showConfirm(title, msg, callback) {
+      document.getElementById('confirmTitle').textContent = title;
+      document.getElementById('confirmMsg').textContent = msg;
+      confirmCallback = callback;
+      document.getElementById('confirmModal').classList.remove('hidden');
+    }
+
+    async function doConfirm() {
+      if (!confirmCallback) return;
+      const btn = document.getElementById('confirmBtn');
+      btn.disabled = true;
+      btn.textContent = 'Deleting...';
+      try {
+        await confirmCallback();
+        closeConfirm();
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Delete';
+      }
+    }
+
+    function closeConfirm() {
+      document.getElementById('confirmModal').classList.add('hidden');
+      confirmCallback = null;
+    }
+
+    document.getElementById('confirmBtn').addEventListener('click', doConfirm);
+    document.getElementById('confirmModal').addEventListener('click', e => { if (e.target === e.currentTarget) closeConfirm(); });
+
+    // ── API Keys Modal ───────────────────────────────────────────────────────────
+
+    function openApiKeysModal(userId, username) {
+      modalUserId = userId;
+      modalUsername_ = username;
+      document.getElementById('modalUsername').textContent = username;
+      document.getElementById('newKeyLabel').value = '';
+      document.getElementById('newKeyBanner').classList.add('hidden');
+      document.getElementById('apiKeysModal').classList.remove('hidden');
+      loadKeys();
+    }
+
+    function closeModal() {
+      document.getElementById('apiKeysModal').classList.add('hidden');
+      modalUserId = null;
+    }
+
+    document.getElementById('apiKeysModal').addEventListener('click', e => { if (e.target === e.currentTarget) closeModal(); });
+
+    async function loadKeys() {
+      const body = document.getElementById('keysListBody');
+      body.innerHTML = `<div class="text-gray-500 text-sm text-center py-4">Loading...</div>`;
+      try {
+        const res = await fetch(`${API}/api/admin/users/${modalUserId}/keys`, { headers: adminHeaders() });
+        if (!res.ok) throw new Error('Failed');
+        const keys = await res.json();
+        if (keys.length === 0) {
+          body.innerHTML = `<div class="text-gray-600 text-sm text-center py-4">No API keys yet.</div>`;
+          return;
+        }
+        body.innerHTML = keys.map(k => `
+          <div class="flex items-center gap-3 bg-gray-800 rounded-lg px-3 py-2.5">
+            <div class="flex-1 min-w-0">
+              <div class="text-sm text-gray-300 font-mono truncate">${escHtml(k.name || '(unnamed)')}</div>
+              <div class="text-xs text-gray-500 mt-0.5">${k.is_active ? 'active' : '<span class="text-red-400">revoked</span>'} · created ${timeAgo(k.created_at)}</div>
+            </div>
+            ${k.is_active ? `<button onclick="revokeKey('${k.key_id}')"
+              class="text-xs text-red-400 hover:text-red-300 shrink-0 transition-colors">Revoke</button>` : ''}</div>`).join('');
+      } catch (e) {
+        body.innerHTML = `<div class="text-red-400 text-sm text-center py-4">Failed to load keys.</div>`;
+      }
+    }
+
+    async function issueKey() {
+      const label = document.getElementById('newKeyLabel').value.trim();
+      document.getElementById('newKeyBanner').classList.add('hidden');
+      try {
+        const res = await fetch(`${API}/api/admin/users/${modalUserId}/keys`, {
+          method: 'POST',
+          headers: adminHeaders(),
+          body: JSON.stringify({ name: label || 'default' }),
+        });
+        if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.detail || 'Failed'); }
+        const data = await res.json();
+        document.getElementById('newKeyValue').textContent = data.api_key;
+        document.getElementById('newKeyBanner').classList.remove('hidden');
+        document.getElementById('newKeyLabel').value = '';
+        loadKeys();
+      } catch (e) {
+        alert('Error: ' + e.message);
+      }
+    }
+
+    function copyKey() {
+      const val = document.getElementById('newKeyValue').textContent;
+      navigator.clipboard.writeText(val).then(() => {
+        const btn = event.target;
+        btn.textContent = 'Copied!';
+        setTimeout(() => btn.textContent = 'Copy', 2000);
+      });
+    }
+
+    async function revokeKey(keyId) {
+      if (!confirm('Revoke this API key? The holder will lose access immediately.')) return;
+      try {
+        const res = await fetch(`${API}/api/admin/keys/${keyId}`, { method: 'DELETE', headers: adminHeaders() });
+        if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.detail || 'Failed'); }
+        loadKeys();
+      } catch (e) {
+        alert('Error: ' + e.message);
+      }
+    }
+
+    // Keyboard: Esc closes modals
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        closeModal();
+        closeConfirm();
+      }
+    });
+  </script>
+</body>
+</html>

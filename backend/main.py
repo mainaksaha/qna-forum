@@ -1,7 +1,10 @@
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from auth import get_current_user
 from config import ADMIN_TOKEN, PORT
@@ -56,6 +59,15 @@ app.include_router(answers.router)
 app.include_router(search.router)
 app.include_router(admin.router)
 
+# Serve the plain-HTML UI from the ui/ directory next to backend/
+_UI_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ui"))
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    """Redirect / to the main index page."""
+    return FileResponse(os.path.join(_UI_DIR, "index.html"))
+
 
 @app.get("/api/me")
 def me(user: dict = Depends(get_current_user)):
@@ -96,6 +108,11 @@ def health():
             "users": u_count,
         },
     }
+
+
+# Mount static UI files — must come AFTER all API routes so /api/* takes priority
+if os.path.isdir(_UI_DIR):
+    app.mount("/", StaticFiles(directory=_UI_DIR, html=True), name="ui")
 
 
 if __name__ == "__main__":
