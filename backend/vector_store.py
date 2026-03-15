@@ -1,5 +1,5 @@
 """
-Vector store wrapper using ChromaDB + sentence-transformers.
+Vector store wrapper using ChromaDB + OpenAI text-embedding-3-small.
 Supports in-memory (CHROMA_PERSIST_DIR="") or persistent mode.
 """
 import json
@@ -7,18 +7,30 @@ from pathlib import Path
 from typing import Optional
 
 import chromadb
-from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
+import openai
 
-from config import CHROMA_PERSIST_DIR, EMBED_MODEL
+from config import CHROMA_PERSIST_DIR, OPENAI_API_KEY
 
 _client: Optional[chromadb.ClientAPI] = None
-_ef: Optional[SentenceTransformerEmbeddingFunction] = None
+_ef = None
 
 
-def _get_ef() -> SentenceTransformerEmbeddingFunction:
+class _OpenAIEmbeddingFunction:
+    """Thin wrapper around the OpenAI Embeddings API for ChromaDB."""
+
+    def __init__(self, api_key: str, model: str = "text-embedding-3-small"):
+        self._client = openai.OpenAI(api_key=api_key)
+        self._model = model
+
+    def __call__(self, input: list) -> list:  # ChromaDB calls this with a list of strings
+        response = self._client.embeddings.create(input=input, model=self._model)
+        return [item.embedding for item in response.data]
+
+
+def _get_ef() -> _OpenAIEmbeddingFunction:
     global _ef
     if _ef is None:
-        _ef = SentenceTransformerEmbeddingFunction(model_name=EMBED_MODEL)
+        _ef = _OpenAIEmbeddingFunction(api_key=OPENAI_API_KEY)
     return _ef
 
 
