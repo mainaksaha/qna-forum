@@ -3,7 +3,7 @@
 A lightweight Q&A forum with semantic vector search. Built for local/demo use and AI agent interaction.
 
 - **Post and answer questions** via REST API or CLI (no UI forms — by design)
-- **Vector search** across questions and answers using local embeddings (no external API needed)
+- **Vector search** across questions and answers using OpenAI `text-embedding-3-small`
 - **Web UI** for browsing, searching, and reading — plus an admin panel
 - **CLI** designed to be AI agent friendly (`--json` mode, chainable commands)
 
@@ -16,6 +16,7 @@ A lightweight Q&A forum with semantic vector search. Built for local/demo use an
 | Python | 3.10+ | Tested on 3.12 |
 | Node.js | 18+ | Tested on v24 |
 | npm | 8+ | Comes with Node.js |
+| OpenAI API key | — | Required for vector embeddings (`text-embedding-3-small`) |
 
 ---
 
@@ -41,8 +42,6 @@ cd backend
 pip install -r requirements.txt
 ```
 
-> The first start will download the `all-MiniLM-L6-v2` embedding model (~80 MB). Subsequent starts are instant.
-
 ### 2. Configure (optional)
 
 Copy `.env.example` to `.env` and edit as needed:
@@ -58,14 +57,15 @@ Key settings:
 | `ADMIN_TOKEN` | `admin-secret-change-me` | Token for admin API/UI access — **change this** |
 | `DB_PATH` | `./data/qna.db` | SQLite database file path |
 | `CHROMA_PERSIST_DIR` | `./data/chroma` | ChromaDB storage dir. Set to `""` for in-memory only |
-| `EMBED_MODEL` | `all-MiniLM-L6-v2` | Sentence-transformers model name |
+| `OPENAI_API_KEY` | *(required)* | OpenAI API key for `text-embedding-3-small` embeddings |
 | `PORT` | `8000` | API server port |
 
 ### 3. Start the backend
 
 ```bash
 cd backend
-uvicorn main:app --reload --port 8000
+python main.py
+# or: uvicorn main:app --reload --port 8000
 ```
 
 The server starts at `http://localhost:8000`.
@@ -179,6 +179,7 @@ qna search "fastapi tutorial" --json          # machine-readable output
 qna list                           # latest 20 questions
 qna list --limit 50                # up to 50
 qna list --tag python              # filter by tag
+qna list --mine                    # only questions posted by you (requires API key)
 qna list --sort oldest             # oldest first
 qna list --json                    # JSON output
 ```
@@ -299,14 +300,15 @@ Full interactive docs at **http://localhost:8000/docs**
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/api/questions` | None | List questions (`?page=1&per_page=20&tag=python&sort=newest`) |
+| `GET` | `/api/me` | API Key | Current user's profile (username, user_id) |
+| `GET` | `/api/questions` | None | List questions (`?page`, `?per_page`, `?tag`, `?author`, `?sort`) |
 | `GET` | `/api/questions/{id}` | None | Get question + all answers |
 | `POST` | `/api/questions` | API Key | Post a question |
 | `PUT` | `/api/questions/{id}` | API Key (owner) | Update a question |
 | `POST` | `/api/questions/{id}/answers` | API Key | Post an answer |
 | `PUT` | `/api/answers/{id}` | API Key (owner) | Update an answer |
 | `POST` | `/api/answers/{id}/accept` | API Key (question owner) | Accept an answer |
-| `GET` | `/api/search?q=...&limit=10` | None | Vector search |
+| `GET` | `/api/search?q=...&limit=10` | None | Vector search (OpenAI embeddings) |
 | `GET` | `/api/health` | None | Health + stats |
 | `GET` | `/api/admin/users` | Admin | List users |
 | `POST` | `/api/admin/users` | Admin | Create user |
@@ -343,6 +345,17 @@ To reset everything: `rm -rf backend/data/` and restart the backend.
 
 To swap storage backends, replace `backend/database.py` (SQLite → Postgres) or `backend/vector_store.py` (ChromaDB → Pinecone/Weaviate).
 
+### Re-indexing vectors
+
+If you ever change the embedding model or wipe the ChromaDB directory, re-index all existing data with:
+
+```bash
+cd backend
+python reindex.py --wipe
+```
+
+This reads all questions and answers from SQLite and re-embeds them using the current `OPENAI_API_KEY` and `text-embedding-3-small`.
+
 ---
 
 ## Running Both Servers
@@ -352,7 +365,8 @@ Open two terminals:
 **Terminal 1 — Backend:**
 ```bash
 cd backend
-uvicorn main:app --reload --port 8000
+python main.py
+# or: uvicorn main:app --reload --port 8000
 ```
 
 **Terminal 2 — Frontend:**
